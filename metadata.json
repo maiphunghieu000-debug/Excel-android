@@ -1,0 +1,6 @@
+{
+  "name": "GridCraft Android Tablet",
+  "description": "Đóng gói Native Android APK cho storytold/gridcraft tối ưu giao diện tablet và bộ gõ tiếng Việt Telex cho bàn phím rời.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

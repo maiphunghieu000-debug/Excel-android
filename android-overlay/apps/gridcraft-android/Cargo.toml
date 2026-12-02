@@ -1,0 +1,24 @@
+[package]
+name = "gridcraft-android"
+description = "Native Android tablet host for GridCraft (eframe + GameActivity + Vietnamese Telex hardware keyboard engine)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "gridcraft_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+gridcraft-engine = { workspace = true }
+gridcraft-ui-egui = { workspace = true }
+egui = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { workspace = true, features = ["default_fonts", "glow", "android-game-activity"] }
+winit = { version = "0.30.13", default-features = false, features = ["android-game-activity"] }
+android_logger = "0.14"

@@ -1,0 +1,131 @@
+name: Build GridCraft Android Tablet APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      gridcraft_ref:
+        description: "Upstream storytold/gridcraft commit or tag"
+        required: false
+        default: "e605ad4e69817381e3ec61ad20247e520b4372e4"
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_GRIDCRAFT_REF: ${{ github.event.inputs.gridcraft_ref || 'e605ad4e69817381e3ec61ad20247e520b4372e4' }}
+  ANDROID_ABI: arm64-v8a
+  APK_NAME: GridCraft-Tablet-VN-arm64.apk
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout Excel-android overlay
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream storytold/gridcraft
+        run: |
+          git clone https://github.com/storytold/gridcraft.git upstream-gridcraft
+          cd upstream-gridcraft
+          git checkout "$UPSTREAM_GRIDCRAFT_REF"
+
+      - name: Apply Native Android & Vietnamese Telex overlay
+        run: |
+          cp -r android-overlay/apps/gridcraft-android upstream-gridcraft/apps/gridcraft-android
+          python3 android-overlay/scripts/patch-gridcraft.py upstream-gridcraft
+
+      - name: Set up Rust toolchain (1.95+ for Rust 2024 edition)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: upstream-gridcraft
+
+      - name: Run Rust unit tests for Telex & Tablet DPI engine
+        working-directory: upstream-gridcraft
+        run: cargo test -p gridcraft-android --lib
+
+      - name: Set up Java 17 & Android SDK/NDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Locate Android NDK and install cargo-ndk
+        run: |
+          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [ -z "$NDK_DIR" ] && [ -d "${ANDROID_HOME}/ndk" ]; then
+            NDK_DIR="$(ls -d "${ANDROID_HOME}/ndk/"* | sort -V | tail -n 1)"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using NDK: $NDK_DIR"
+          cargo install cargo-ndk --locked
+
+      - name: Compile libgridcraft_android.so (arm64-v8a)
+        working-directory: upstream-gridcraft
+        run: |
+          mkdir -p ../android-overlay/android-project/app/src/main/jniLibs
+          cargo ndk \
+            -t "$ANDROID_ABI" \
+            -p 26 \
+            -o ../android-overlay/android-project/app/src/main/jniLibs \
+            build -p gridcraft-android --release
+          # Bundle libc++_shared.so required by GameActivity native glue
+          LIBCPP="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+          if [ -f "$LIBCPP" ]; then
+            cp "$LIBCPP" ../android-overlay/android-project/app/src/main/jniLibs/arm64-v8a/
+          fi
+
+      - name: Generate signing keystore (when custom keystore secret is not configured)
+        working-directory: android-overlay/android-project/app
+        run: |
+          if [ ! -f release.jks ]; then
+            keytool -genkeypair -v \
+              -keystore release.jks \
+              -storepass gridcraft-android \
+              -keypass gridcraft-android \
+              -alias gridcraft \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=GridCraft Tablet VN, OU=Android, O=Excel-android, L=VN, ST=VN, C=VN"
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Assemble signed Android Tablet APK
+        working-directory: android-overlay/android-project
+        run: |
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "../../$APK_NAME"
+          ls -lh "../../$APK_NAME"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GridCraft-Tablet-VN-APK
+          path: ${{ env.APK_NAME }}
+          if-no-files-found: error
+
+      - name: Publish APK to GitHub Releases
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: tablet-vn-latest
+          name: "GridCraft Android Tablet (Vietnamese Telex)"
+          body: |
+            Native Android Tablet build of `storytold/gridcraft` (`${{ env.UPSTREAM_GRIDCRAFT_REF }}`).
+            - Giữ nguyên 100% tính năng gốc của GridCraft.
+            - Tự động căn chỉnh độ phân giải & tỷ lệ giao diện (`interface_scale`) cho màn hình tablet Android.
+            - Tối ưu bộ gõ tiếng Việt **Telex** trực tiếp cho bàn phím rời (hỗ trợ bỏ dấu hiện đại/cổ điển, gõ 2 lần thoát dấu tiếng Anh, tự động tắt Telex khi nhập công thức `=SUM`/`=IF` và tự bật lại bên trong chuỗi `"..."`, phím tắt bật/tắt `Alt+Z` hoặc `Ctrl+Space`).
+            - Bổ sung nhận diện phông hệ thống Android (`/system/fonts/Roboto`, `NotoSans`) hiển thị sắc nét đầy đủ dấu tiếng Việt.
+          files: ${{ env.APK_NAME }}
+          make_latest: true
