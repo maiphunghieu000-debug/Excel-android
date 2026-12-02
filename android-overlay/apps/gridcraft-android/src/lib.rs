@@ -49,6 +49,11 @@ mod android_shell {
                 }
             }
 
+            if app.session.documents().is_empty() {
+                app.session.new_workbook();
+            }
+            app.after_engine();
+
             SheetApp::setup_context_for_language(&cc.egui_ctx, app.ui.dark, app.ui.language);
             let last_saved_scale = app.ui.interface_scale;
 
@@ -111,7 +116,7 @@ mod android_shell {
             self.app.ui(ui);
         }
 
-        fn on_exit(&mut self) {
+        fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
             self.save_ui_prefs();
         }
     }

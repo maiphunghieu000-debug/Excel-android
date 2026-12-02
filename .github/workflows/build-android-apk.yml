@@ -53,7 +53,7 @@ jobs:
         run: cargo test -p gridcraft-android --lib
 
       - name: Set up Java 17 & Android SDK/NDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -64,6 +64,10 @@ jobs:
           if [ -z "$NDK_DIR" ] && [ -d "${ANDROID_HOME}/ndk" ]; then
             NDK_DIR="$(ls -d "${ANDROID_HOME}/ndk/"* | sort -V | tail -n 1)"
           fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            echo "ERROR: Android NDK not found in runner environment" >&2
+            exit 1
+          fi
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
           echo "Using NDK: $NDK_DIR"
           cargo install cargo-ndk --locked
@@ -73,15 +77,18 @@ jobs:
         run: |
           mkdir -p ../android-overlay/android-project/app/src/main/jniLibs
           cargo ndk \
-            -t "$ANDROID_ABI" \
-            -p 26 \
-            -o ../android-overlay/android-project/app/src/main/jniLibs \
-            build -p gridcraft-android --release
-          # Bundle libc++_shared.so required by GameActivity native glue
+            --target "$ANDROID_ABI" \
+            --platform 26 \
+            --link-libcxx-shared \
+            --output-dir ../android-overlay/android-project/app/src/main/jniLibs \
+            -- build -p gridcraft-android --release
+          # Ensure libc++_shared.so is present alongside libgridcraft_android.so
           LIBCPP="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
-          if [ -f "$LIBCPP" ]; then
+          if [ ! -f ../android-overlay/android-project/app/src/main/jniLibs/arm64-v8a/libc++_shared.so ] && [ -f "$LIBCPP" ]; then
             cp "$LIBCPP" ../android-overlay/android-project/app/src/main/jniLibs/arm64-v8a/
           fi
+          ls -lh ../android-overlay/android-project/app/src/main/jniLibs/arm64-v8a/
+          test -f ../android-overlay/android-project/app/src/main/jniLibs/arm64-v8a/libgridcraft_android.so
 
       - name: Generate signing keystore (when custom keystore secret is not configured)
         working-directory: android-overlay/android-project/app
